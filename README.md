@@ -134,10 +134,41 @@ GATEWAY_API_KEY=your-strong-secret-key-here
 
 ```bash
 npm run dev    # development (hot reload via nodemon)
-npm start      # production
+npm start      # production (foreground)
 ```
 
-### 4. Verify
+### 4. Run in background with PM2
+
+PM2 is a process manager that keeps the gateway running after you close the terminal and restarts it automatically on crash or reboot.
+
+```bash
+# Install PM2 globally (once)
+npm install -g pm2
+
+# Start the gateway
+pm2 start src/index.js --name soc-gateway
+
+# Save the process list so it survives reboots
+pm2 save
+
+# Generate and enable the systemd startup script (run the printed command as root)
+pm2 startup
+```
+
+**Common PM2 commands**
+
+```bash
+pm2 status                  # show all running processes and their state
+pm2 logs soc-gateway        # tail live logs (Ctrl+C to exit)
+pm2 logs soc-gateway --lines 200   # last 200 log lines
+pm2 restart soc-gateway     # rolling restart (zero-downtime)
+pm2 reload soc-gateway      # graceful reload
+pm2 stop soc-gateway        # stop without removing from list
+pm2 delete soc-gateway      # stop and remove from list
+pm2 monit                   # interactive dashboard (CPU / memory / logs)
+```
+
+### 5. Verify
 
 ```bash
 # Liveness (no key needed)
@@ -251,6 +282,84 @@ Security group rules needed on the **Wazuh EC2**:
 |----------|------|--------|
 | TCP | 9200 | OpenClaw EC2 security group (OpenSearch) |
 | TCP | 55000 | OpenClaw EC2 security group (Wazuh API) |
+
+---
+
+## Testing & Troubleshooting
+
+### Smoke-test all REST endpoints
+
+Replace `your-key` with the value of `GATEWAY_API_KEY` from `.env`.
+
+```bash
+# 1. Liveness — should return {"status":"ok"}
+curl http://localhost:3000/ping
+
+# 2. Alert summary
+curl -H "X-Api-Key: your-key" http://localhost:3000/alerts/today
+
+# 3. Critical alerts
+curl -H "X-Api-Key: your-key" http://localhost:3000/alerts/critical
+
+# 4. Triage a specific alert (replace <ID> with a real alert id from step 3)
+curl -X POST http://localhost:3000/alerts/triage \
+  -H "X-Api-Key: your-key" \
+  -H "Content-Type: application/json" \
+  -d '{"alert_id": "<ID>"}'
+
+# 5. OpenSearch + Wazuh API health
+curl -H "X-Api-Key: your-key" http://localhost:3000/opensearch/health
+```
+
+### Check connectivity to Wazuh and OpenSearch
+
+Run these from the SOC Gateway EC2 to confirm network access before starting the service.
+
+```bash
+# Wazuh API (should return 200 + JSON)
+curl -k -u wazuh:your-wazuh-password https://10.0.1.50:55000/
+
+# OpenSearch (should return cluster name JSON)
+curl -k -u admin:your-opensearch-password https://10.0.1.50:9200/
+
+# OpenSearch index exists and has docs
+curl -k -u admin:your-opensearch-password \
+  "https://10.0.1.50:9200/wazuh-alerts-4.x-*/_count"
+```
+
+### Read gateway logs
+
+```bash
+pm2 logs soc-gateway              # live tail
+pm2 logs soc-gateway --lines 500  # last 500 lines
+# Logs are also written to ~/.pm2/logs/soc-gateway-out.log
+#                          and ~/.pm2/logs/soc-gateway-error.log
+```
+
+### Common errors and fixes
+
+| Error | Cause | Fix |
+|-------|-------|-----|
+| `ECONNREFUSED 10.0.1.50:55000` | Wazuh EC2 unreachable | Check security group — TCP 55000 must allow the Gateway EC2 SG |
+| `ECONNREFUSED 10.0.1.50:9200` | OpenSearch unreachable | Check security group — TCP 9200 must allow the Gateway EC2 SG |
+| `401 Unauthorized` on `/alerts/today` | Wrong or missing `X-Api-Key` | Header must match `GATEWAY_API_KEY` in `.env` exactly |
+| `401` from Wazuh API | Bad credentials | Check `WAZUH_USER` / `WAZUH_PASS` in `.env` |
+| `self-signed certificate` error | TLS verify enabled | Already disabled for internal EC2; check you're not overriding `NODE_TLS_REJECT_UNAUTHORIZED` |
+| `index_not_found_exception` | Wrong index pattern | Set `OPENSEARCH_ALERTS_INDEX` in `.env` to match your actual index (check with `curl .../wazuh-*`) |
+| PM2 process shows `errored` | Crash on start | Run `pm2 logs soc-gateway --lines 50` to see the stack trace |
+| `.env` not loaded | Wrong working directory | Start PM2 from inside `soc-gateway/` or use `--cwd /path/to/soc-gateway` |
+
+### Reload after changing .env
+
+```bash
+pm2 restart soc-gateway --update-env
+```
+
+### Reset PM2 log files
+
+```bash
+pm2 flush soc-gateway
+```
 
 ---
 
