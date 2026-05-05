@@ -26,6 +26,9 @@ router.post('/triage', async (req, res) => {
   if (!alert_id) {
     return res.status(400).json({ error: 'alert_id is required' });
   }
+  if (!/^[a-zA-Z0-9_\-]{1,100}$/.test(alert_id)) {
+    return res.status(400).json({ error: 'Invalid alert_id format' });
+  }
 
   try {
     const alert = await getAlertById(alert_id);

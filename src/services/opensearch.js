@@ -10,6 +10,7 @@ function client() {
     baseURL: OPENSEARCH_URL,
     auth: { username: OPENSEARCH_USER, password: OPENSEARCH_PASS },
     httpsAgent,
+    timeout: 10000,
   });
 }
 

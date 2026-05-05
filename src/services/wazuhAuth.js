@@ -1,7 +1,7 @@
 const axios = require('axios');
 const https = require('https');
 
-// Wazuh API uses self-signed TLS on private subnet — cert verification disabled intentionally
+// Self-signed cert on private subnet — disabled intentionally
 const httpsAgent = new https.Agent({ rejectUnauthorized: false });
 
 const cache = { token: null, expiresAt: 0 };
@@ -13,7 +13,7 @@ async function getWazuhToken() {
   const response = await axios.post(
     `${WAZUH_API_URL}/security/user/authenticate`,
     null,
-    { auth: { username: WAZUH_USER, password: WAZUH_PASS }, httpsAgent }
+    { auth: { username: WAZUH_USER, password: WAZUH_PASS }, httpsAgent, timeout: 10000 }
   );
 
   cache.token = response.data.data.token;
@@ -22,14 +22,24 @@ async function getWazuhToken() {
   return cache.token;
 }
 
-async function wazuhGet(path) {
+async function wazuhGet(path, retryOn401 = true) {
   const token = await getWazuhToken();
   const { WAZUH_API_URL } = process.env;
-  const { data } = await axios.get(`${WAZUH_API_URL}${path}`, {
-    headers: { Authorization: `Bearer ${token}` },
-    httpsAgent,
-  });
-  return data;
+  try {
+    const { data } = await axios.get(`${WAZUH_API_URL}${path}`, {
+      headers: { Authorization: `Bearer ${token}` },
+      httpsAgent,
+      timeout: 10000,
+    });
+    return data;
+  } catch (err) {
+    if (retryOn401 && err.response?.status === 401) {
+      cache.token = null;
+      cache.expiresAt = 0;
+      return wazuhGet(path, false);
+    }
+    throw err;
+  }
 }
 
 module.exports = { getWazuhToken, wazuhGet };

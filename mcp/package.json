@@ -1,0 +1,13 @@
+{
+  "name": "soc-gateway-mcp",
+  "version": "1.0.0",
+  "description": "MCP server that exposes SOC Gateway tools to OpenClaw",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "zod": "^3.0.0"
+  }
+}
